@@ -1,101 +1,115 @@
 from __future__ import annotations
 
+import re
 from pathlib import Path
 from typing import Any
 
 import yaml
 
-from ..models.skill import ScriptEntrypoint, SkillMetadata, SkillNode, SkillTree
+from ..models.skill import SkillMetadata, SkillNode, SkillTree
+from ..models.validation import ValidationMessage
+from .validator import SkillValidator
 
 
 class SkillParser:
     def __init__(self, skills_root: Path) -> None:
         self.skills_root = skills_root
+        self.resolved_root = skills_root.resolve()
+        self.validator = SkillValidator()
 
     def parse_node(self, path: Path, parent_slug: str | None) -> SkillNode:
         relative_path = path.relative_to(self.skills_root)
-        slug = relative_path.as_posix()
-        metadata, metadata_source, skill_md_body = self.parse_metadata(path)
-        references_dir = path / "references" if (path / "references").exists() else None
-        examples_dir = path / "examples" if (path / "examples").exists() else None
-        scripts_dir = path / "scripts" if (path / "scripts").exists() else None
-        skill_yaml_path = path / "skill.yaml" if (path / "skill.yaml").exists() else None
-        return SkillNode(
-            name=metadata.name,
-            slug=slug,
+        messages: list[ValidationMessage] = []
+        try:
+            entries = {entry.name: entry for entry in path.iterdir()}
+        except OSError as exc:
+            entries = {}
+            messages.append(ValidationMessage("error", "unreadable_skill", str(exc), path))
+        node = SkillNode(
+            name=path.name,
+            slug=relative_path.as_posix(),
             path=path,
             relative_path=relative_path,
             parent_slug=parent_slug,
-            metadata=metadata,
-            metadata_source=metadata_source,
+            metadata=SkillMetadata(name=path.name, description=""),
+            metadata_source=None,
             skill_md_path=path / "SKILL.md",
-            skill_yaml_path=skill_yaml_path,
-            references_dir=references_dir,
-            examples_dir=examples_dir,
-            scripts_dir=scripts_dir,
-            skill_md_body=skill_md_body,
+            skill_yaml_path=entries.get("skill.yaml"),
+            references_dir=entries.get("references"),
+            examples_dir=entries.get("examples"),
+            scripts_dir=entries.get("scripts"),
+            validation_messages=messages,
         )
+        raw_metadata = self._load_metadata(node)
+        return self.validator.validate(node, raw_metadata)
 
     def parse_metadata(self, path: Path) -> tuple[SkillMetadata, str | None, str]:
-        yaml_path = path / "skill.yaml"
-        skill_md_path = path / "SKILL.md"
-        try:
-            skill_md_text = skill_md_path.read_text(encoding="utf-8") if skill_md_path.exists() else ""
-        except UnicodeDecodeError:
-            skill_md_text = ""
-        frontmatter = self._parse_frontmatter(skill_md_text)
-        if yaml_path.exists():
-            try:
-                loaded = yaml.safe_load(yaml_path.read_text(encoding="utf-8")) or {}
-            except Exception:
-                loaded = {}
-            if not isinstance(loaded, dict):
-                loaded = {}
-            return self._build_metadata(loaded, path), "skill_yaml", frontmatter["body"]
-        if isinstance(frontmatter["metadata"], dict):
-            return self._build_metadata(frontmatter["metadata"], path), "frontmatter", frontmatter["body"]
-        return SkillMetadata(name=path.name, description=""), None, skill_md_text.strip()
+        node = self.parse_node(path, parent_slug=None)
+        return node.metadata, node.metadata_source, node.skill_md_body
 
-    def _build_metadata(self, loaded: dict[str, Any], path: Path) -> SkillMetadata:
-        script_entrypoints = []
-        for item in loaded.get("script_entrypoints", []) or []:
-            if isinstance(item, dict) and "name" in item and "path" in item:
-                script_entrypoints.append(
-                    ScriptEntrypoint(
-                        name=str(item["name"]),
-                        path=str(item["path"]),
-                        description=str(item["description"]) if "description" in item else None,
+    def _load_metadata(self, node: SkillNode) -> dict[str, Any] | None:
+        markdown = self._read_file(node.skill_md_path, "skill_md", node.validation_messages)
+        frontmatter = None
+        if markdown is not None:
+            node.skill_md_body = markdown.strip()
+            if markdown.partition("\n")[0] == "---":
+                node.metadata_source = "frontmatter"
+                remainder = markdown[4:]
+                closing = re.search(r"^---$", remainder, re.MULTILINE)
+                if closing is None:
+                    node.validation_messages.append(ValidationMessage(
+                        "error", "invalid_frontmatter", "Frontmatter has no closing delimiter.", node.skill_md_path
+                    ))
+                else:
+                    node.skill_md_body = remainder[closing.end():].strip()
+                    frontmatter = self._load_yaml(
+                        remainder[:closing.start()], node.skill_md_path, "invalid_frontmatter", node.validation_messages
                     )
-                )
-        return SkillMetadata(
-            name=str(loaded.get("name", path.name)),
-            description=str(loaded.get("description", "")),
-            version=str(loaded["version"]) if "version" in loaded else None,
-            tags=[str(v) for v in loaded.get("tags", []) or []],
-            when_to_use=[str(v) for v in loaded.get("when_to_use", []) or []],
-            priority=int(loaded["priority"]) if "priority" in loaded and loaded["priority"] is not None else None,
-            inputs=[str(v) for v in loaded.get("inputs", []) or []],
-            workspace_globs=[str(v) for v in loaded.get("workspace_globs", []) or []],
-            evidence_patterns=[str(v) for v in loaded.get("evidence_patterns", []) or []],
-            script_entrypoints=script_entrypoints,
-            references=[str(v) for v in loaded.get("references", []) or []],
-            exclusive_with=[str(v) for v in loaded.get("exclusive_with", []) or []],
-        )
 
-    def _parse_frontmatter(self, text: str) -> dict[str, Any]:
-        if not text.startswith("---\n"):
-            return {"metadata": None, "body": text.strip(), "has_frontmatter": False}
-        marker = "\n---\n"
-        end = text.find(marker, 4)
-        if end == -1:
-            return {"metadata": None, "body": text.strip(), "has_frontmatter": True}
-        raw = text[4:end]
-        body = text[end + len(marker) :].strip()
+        if node.skill_yaml_path is None:
+            return frontmatter
+        if node.metadata_source == "frontmatter":
+            node.validation_messages.append(ValidationMessage(
+                "warning", "multiple_metadata_sources",
+                "Both `skill.yaml` and `SKILL.md` frontmatter are present; `skill.yaml` takes precedence.", node.path,
+            ))
+        node.metadata_source = "skill_yaml"
+        text = self._read_file(node.skill_yaml_path, "skill_yaml", node.validation_messages)
+        if text is None:
+            return None
+        return self._load_yaml(text, node.skill_yaml_path, "invalid_yaml", node.validation_messages)
+
+    def _read_file(self, path: Path, kind: str, messages: list[ValidationMessage]) -> str | None:
         try:
-            loaded = yaml.safe_load(raw) or {}
-        except Exception:
-            loaded = None
-        return {"metadata": loaded, "body": body, "has_frontmatter": True}
+            resolved_path = path.resolve(strict=True)
+            if not resolved_path.is_relative_to(self.resolved_root) or not resolved_path.is_file():
+                messages.append(ValidationMessage(
+                    "error", f"invalid_{kind}", f"`{path.name}` must be a file inside the skills root.", path
+                ))
+                return None
+            return resolved_path.read_text(encoding="utf-8")
+        except FileNotFoundError:
+            messages.append(ValidationMessage("error", f"missing_{kind}", f"`{path.name}` could not be found.", path))
+        except UnicodeDecodeError:
+            messages.append(ValidationMessage("error", "invalid_encoding", f"`{path.name}` must be UTF-8.", path))
+        except (OSError, RuntimeError) as exc:
+            messages.append(ValidationMessage("error", f"unreadable_{kind}", str(exc), path))
+        return None
+
+    def _load_yaml(
+        self, text: str, path: Path, code: str, messages: list[ValidationMessage]
+    ) -> dict[str, Any] | None:
+        try:
+            loaded = yaml.safe_load(text)
+        except (yaml.YAMLError, ValueError, RecursionError) as exc:
+            messages.append(ValidationMessage("error", code, f"Could not parse YAML metadata: {exc}", path))
+            return None
+        if loaded is None:
+            return {}
+        if not isinstance(loaded, dict):
+            messages.append(ValidationMessage("error", code, "YAML metadata must contain a mapping.", path))
+            return None
+        return loaded
 
     def build_tree(self, nodes: list[SkillNode]) -> SkillTree:
         by_slug = {node.slug: node for node in nodes}

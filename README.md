@@ -20,7 +20,7 @@ The package does not try to own routing, prompt assembly, or script execution or
 - Workspace-local discovery of skills and nested subskills
 - Validation of `SKILL.md`, `skill.yaml`, and declared resource directories
 - Path-based hierarchy model for skill nodes
-- Agent-facing context generation using `skill.yaml` when present and full `SKILL.md` otherwise
+- Agent-facing context generation from `skill.yaml`, YAML frontmatter, or plain Markdown
 - Validation warnings and errors included in generated agent context
 - CLI commands for `discover`, `validate`, and `context`
 - Human-readable and JSON output modes
@@ -35,3 +35,17 @@ skills-trees context --workspace .
 ```
 
 Use `--json` on any command for machine-readable output.
+
+The workspace must exist. The default `.skills/` directory can be absent, in which case discovery returns an empty tree. Use `--skills-root` to select an existing catalog directory. Skill slugs and the paths in plain-text context are relative to that directory. Discovery skips symlinked subdirectories and checks that declared scripts are files inside the skill's `scripts/` directory.
+
+`validate` exits with status `1` for invalid skills. `context` includes valid skills and reports diagnostics for invalid ones. Invalid workspace or catalog paths produce a CLI error with status `2`. File logging is best-effort. If opening or writing the log fails, the operation still returns its in-memory events.
+
+## Metadata and context
+
+Each skill needs a UTF-8 `SKILL.md`. Add an optional `skill.yaml` or YAML frontmatter with a `name` matching the skill's directory and a `description`. When both are present, `skill.yaml` supplies the metadata and validation reports a warning. Malformed frontmatter is a validation error. With neither metadata source, the full `SKILL.md` supplies the context.
+
+The frontmatter form supports the same metadata fields as `skill.yaml`. Use the Agent Skills reference validator if you need to verify upstream format conformance. [Agent Skills specification](https://agentskills.io/specification)
+
+## Python API
+
+`discover_skills(config)` reads and validates the catalog. `validate_skills(discovery, config)` reports the captured diagnostics, and `generate_agent_context(discovery, config)` uses the captured content. Run discovery again to pick up file changes.

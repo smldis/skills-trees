@@ -21,6 +21,11 @@ def test_cli_discover_json(tmp_path: Path, capsys) -> None:
     out = capsys.readouterr().out
     data = json.loads(out)
     assert data["valid_nodes"] == ["python"]
+    assert set(data["tree"]["nodes_by_slug"]["python"]) == {
+        "name", "slug", "path", "relative_path", "parent_slug", "metadata", "metadata_source",
+        "skill_md_path", "skill_yaml_path", "references_dir", "examples_dir", "scripts_dir",
+        "skill_md_body", "children", "is_valid", "validation_messages",
+    }
 
 
 def test_cli_validate_exit_code(tmp_path: Path, capsys) -> None:
@@ -65,3 +70,29 @@ def test_cli_context_uses_frontmatter_metadata(tmp_path: Path, capsys) -> None:
     assert "name: python" in out
     assert "description: desc" in out
     assert "# Python" not in out
+
+
+def test_cli_rejects_nonexistent_workspace_without_creating_it(tmp_path: Path, capsys) -> None:
+    workspace = tmp_path / "missing"
+
+    code = main(["validate", "--workspace", str(workspace), "--json"])
+    captured = capsys.readouterr()
+
+    assert code == 2
+    assert "workspace" in captured.err.lower()
+    assert captured.out == ""
+    assert not workspace.exists()
+
+
+@pytest.mark.parametrize("exists_as_file", [False, True])
+def test_explicit_skills_root_requires_a_directory(tmp_path: Path, capsys, exists_as_file: bool) -> None:
+    skills_root = tmp_path / "catalog"
+    if exists_as_file:
+        skills_root.write_text("Example", encoding="utf-8")
+
+    code = main(["discover", "--workspace", str(tmp_path), "--skills-root", str(skills_root)])
+    captured = capsys.readouterr()
+
+    assert code == 2
+    assert "skills root" in captured.err.lower()
+    assert not (tmp_path / ".skills-trees.log").exists()

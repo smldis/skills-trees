@@ -1,44 +1,45 @@
 from __future__ import annotations
 
-from pathlib import Path
-
 from .discovery import SkillParser, SkillScanner, SkillValidator
+from .errors import SkillsTreesError
 from .logging import EventRecorder, LogEvent
 from .models.common import RuntimeConfig
 from .models.discovery import AgentContextResult, AgentContextSource, DiscoveryResult
-from .models.validation import ValidationResult
+from .models.validation import ValidationMessage, ValidationResult
 from .utils.files import default_log_file
 from .utils.serialization import build_agent_context_block, format_agent_context_text
 
 
 def _recorder(config: RuntimeConfig) -> EventRecorder:
-    return EventRecorder(config.log_file or default_log_file(config.workspace_root))
+    return EventRecorder(
+        config.log_file or default_log_file(config.workspace_root),
+        create_parent=config.log_file is not None,
+    )
 
 
 def discover_skills(config: RuntimeConfig) -> DiscoveryResult:
+    """Read and validate the skills tree as a snapshot."""
+    try:
+        workspace_exists = config.workspace_root.is_dir()
+    except OSError as exc:
+        raise SkillsTreesError(f"Could not inspect workspace `{config.workspace_root}`: {exc}") from exc
+    if not workspace_exists:
+        raise SkillsTreesError(f"Workspace `{config.workspace_root}` must be an existing directory.")
     recorder = _recorder(config)
     recorder.record(LogEvent("skills.discovery.started", "Discovery started"))
     scanner = SkillScanner()
-    parser = SkillParser(config.skills_root)
-    validator = SkillValidator()
     paths = scanner.scan(config.skills_root)
-    nodes = [parser.parse_node(path, None) for path in paths]
-    tree = parser.build_tree(nodes)
-    for node in tree.iter_preorder():
-        validator.validate(node)
-    result = DiscoveryResult(
-        skills_root=config.skills_root,
-        tree=tree,
-        valid_nodes=[node.slug for node in tree.iter_preorder() if node.is_valid],
-        invalid_nodes=[node.slug for node in tree.iter_preorder() if not node.is_valid],
-        logs=recorder.events(),
-    )
-    recorder.record(LogEvent("skills.discovery.completed", "Discovery completed", {"valid": len(result.valid_nodes)}))
-    result.logs = recorder.events()
-    return result
+    parser = SkillParser(config.skills_root)
+    tree = parser.build_tree([parser.parse_node(path, None) for path in paths])
+    ordered = tree.iter_preorder()
+    valid_nodes = [node.slug for node in ordered if node.is_valid]
+    invalid_nodes = [node.slug for node in ordered if not node.is_valid]
+    recorder.record(LogEvent("skills.discovery.completed", "Discovery completed", {"valid": len(valid_nodes)}))
+    return DiscoveryResult(config.skills_root, tree, valid_nodes, invalid_nodes, recorder.events())
 
 
 def validate_skills(discovery: DiscoveryResult, config: RuntimeConfig) -> ValidationResult:
+    """Report validation results from a discovery snapshot."""
     recorder = _recorder(config)
     recorder.record(LogEvent("skills.validation.started", "Validation started"))
     validator = SkillValidator()
@@ -52,20 +53,23 @@ def validate_skills(discovery: DiscoveryResult, config: RuntimeConfig) -> Valida
 
 
 def generate_agent_context(discovery: DiscoveryResult, config: RuntimeConfig) -> AgentContextResult:
+    """Build context from the content and diagnostics captured during discovery."""
     recorder = _recorder(config)
     blocks = []
     sources: list[AgentContextSource] = []
+    messages: list[ValidationMessage] = []
     validation_lines = []
     for node in discovery.tree.iter_preorder():
         if node.is_valid:
             block = build_agent_context_block(node)
             blocks.append(block)
             source_type = node.metadata_source or "skill_md"
-            source_path = node.skill_yaml_path if source_type == "skill_yaml" else node.skill_md_path
+            source_path = node.skill_yaml_path or node.skill_md_path
             sources.append(AgentContextSource(slug=node.slug, source_type=source_type, source_path=source_path))
         for message in node.validation_messages:
+            messages.append(message)
             path_str = str(message.path) if message.path is not None else node.slug
             validation_lines.append(f"- {message.level}: `{path_str}` -> {message.message}")
     context = format_agent_context_text(blocks, validation_lines)
     recorder.record(LogEvent("skills.context.generated", "Agent context generated", {"skills": len(blocks)}))
-    return AgentContextResult(context=context, sources=sources, messages=[m for n in discovery.tree.iter_preorder() for m in n.validation_messages], logs=recorder.events())
+    return AgentContextResult(context=context, sources=sources, messages=messages, logs=recorder.events())

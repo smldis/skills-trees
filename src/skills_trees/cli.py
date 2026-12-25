@@ -5,6 +5,7 @@ import sys
 from pathlib import Path
 
 from .api import discover_skills, generate_agent_context, validate_skills
+from .errors import SkillsTreesError
 from .models.common import RuntimeConfig
 from .utils.serialization import serialize_result
 
@@ -44,18 +45,27 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
-    workspace_root = Path(args.workspace).resolve()
-    skills_root = Path(args.skills_root).resolve() if args.skills_root else workspace_root / ".skills"
+    try:
+        workspace_root = Path(args.workspace).resolve()
+        skills_root = Path(args.skills_root).resolve() if args.skills_root else workspace_root / ".skills"
+        if args.skills_root and not skills_root.is_dir():
+            raise SkillsTreesError(f"Skills root `{skills_root}` must be an existing directory.")
+    except (OSError, RuntimeError, SkillsTreesError) as exc:
+        print(f"skills-trees: {exc}", file=sys.stderr)
+        return 2
     config = RuntimeConfig(
         workspace_root=workspace_root,
         skills_root=skills_root,
         default_output_format="json" if args.json else "text",
     )
+    try:
+        discovery = discover_skills(config)
+    except SkillsTreesError as exc:
+        print(f"skills-trees: {exc}", file=sys.stderr)
+        return 2
     if args.command == "discover":
-        result = discover_skills(config)
-        print_discovery(result, config.default_output_format)
+        print_discovery(discovery, config.default_output_format)
         return 0
-    discovery = discover_skills(config)
     if args.command == "validate":
         result = validate_skills(discovery, config)
         print(serialize_result(result, config.default_output_format))
