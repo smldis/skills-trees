@@ -94,7 +94,8 @@ def test_closed_invalid_frontmatter_is_not_markdown_fallback(tmp_path: Path, bod
 
     assert discovery.valid_nodes == ["healthy"]
     assert discovery.invalid_nodes == ["broken"]
-    assert [message.code for message in context.messages] == ["invalid_frontmatter"]
+    assert [message.code for message in validate_skills(discovery, config).messages] == ["invalid_frontmatter"]
+    assert context.messages == []
     assert "Healthy sibling" in context.context
     assert "# Broken" not in context.context
 
@@ -159,3 +160,18 @@ script_entrypoints:
         "directory": "invalid_script_file",
         "notes-link": "invalid_script_path",
     }
+
+
+@pytest.mark.parametrize("value", ["maina", "null", "[maina, false]", "['']", "[' maina']", "['maina,reporting']"])
+def test_invalid_scope_metadata_is_only_reported_in_catalog_validation(tmp_path: Path, value: str) -> None:
+    skills_root = tmp_path / ".skills"
+    write(skills_root / "project" / "SKILL.md", "# Project")
+    write(skills_root / "project" / "skill.yaml", f"name: project\ndescription: Project\nscopes: {value}\n")
+    config = RuntimeConfig(tmp_path, skills_root)
+    discovery = discover_skills(config)
+
+    assert discovery.invalid_nodes == ["project"]
+    assert [message.code for message in validate_skills(discovery, config).messages] == ["invalid_scopes"]
+    context = generate_agent_context(discovery, config, scopes=["maina"])
+    assert context.sources == []
+    assert context.messages == []

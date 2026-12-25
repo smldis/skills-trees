@@ -21,6 +21,7 @@ def test_cli_discover_json(tmp_path: Path, capsys) -> None:
     out = capsys.readouterr().out
     data = json.loads(out)
     assert data["valid_nodes"] == ["python"]
+    assert "scopes" not in data["tree"]["nodes_by_slug"]["python"]["metadata"]
     assert set(data["tree"]["nodes_by_slug"]["python"]) == {
         "name", "slug", "path", "relative_path", "parent_slug", "metadata", "metadata_source",
         "skill_md_path", "skill_yaml_path", "references_dir", "examples_dir", "scripts_dir",
@@ -96,3 +97,44 @@ def test_explicit_skills_root_requires_a_directory(tmp_path: Path, capsys, exist
     assert code == 2
     assert "skills root" in captured.err.lower()
     assert not (tmp_path / ".skills-trees.log").exists()
+
+
+@pytest.mark.parametrize("flags", [
+    ["--scope", "maina, reporting"],
+    ["--scope", "maina", "--scope", "reporting,maina"],
+])
+def test_context_selects_multiple_scopes(tmp_path: Path, capsys, flags: list[str]) -> None:
+    skills_root = tmp_path / ".skills"
+    write(skills_root / "maina" / "SKILL.md", "# Maina instructions")
+    write(skills_root / "maina" / "skill.yaml", "name: maina\ndescription: Maina catalog\nscopes: [maina]\n")
+    write(skills_root / "maina" / "report" / "SKILL.md", """\
+---
+name: report
+description: Report catalog
+scopes: [reporting]
+---
+# Report instructions
+""")
+    write(skills_root / "other" / "SKILL.md", "# Other instructions")
+    write(skills_root / "other" / "skill.yaml", "name: other\ndescription: Other catalog\nscopes: [other]\n")
+
+    code = main(["context", "--workspace", str(tmp_path), "--instructions", "--json", *flags])
+    output = json.loads(capsys.readouterr().out)
+
+    assert code == 0
+    assert [(source["slug"], source["source_type"]) for source in output["sources"]] == [
+        ("maina", "skill_md"), ("maina/report", "skill_md"),
+    ]
+    assert all(Path(source["source_path"]).name == "SKILL.md" for source in output["sources"])
+    assert "Maina instructions" in output["context"]
+    assert "Report instructions" in output["context"]
+    assert "Maina catalog" not in output["context"]
+    assert "Other" not in output["context"]
+
+
+def test_cli_rejects_empty_scope_names(tmp_path: Path, capsys) -> None:
+    with pytest.raises(SystemExit) as exc:
+        main(["context", "--workspace", str(tmp_path), "--scope", "maina,,reporting"])
+
+    assert exc.value.code == 2
+    assert "empty" in capsys.readouterr().err

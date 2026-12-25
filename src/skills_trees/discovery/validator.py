@@ -28,9 +28,19 @@ class SkillValidator:
             messages.append(self._error("invalid_path", "Paths containing spaces are invalid skill nodes.", node.path))
         if raw_metadata is not None:
             source_path = node.skill_yaml_path or node.skill_md_path
+            scopes = raw_metadata.get("scopes", [])
+            if isinstance(scopes, list) and all(
+                isinstance(scope, str) and scope and scope.strip() == scope and "," not in scope for scope in scopes
+            ):
+                node.metadata.scopes = scopes
+            else:
+                node._scopes_known = False
+                messages.append(self._error(
+                    "invalid_scopes", "`scopes` must be a list of non-empty, trimmed strings without commas.", source_path
+                ))
             metadata_errors = self._metadata_errors(raw_metadata, node.path.name, source_path)
             messages.extend(metadata_errors)
-            if not metadata_errors:
+            if node._scopes_known and not metadata_errors:
                 node.metadata = self._build_metadata(raw_metadata)
                 node.name = node.metadata.name
                 node._metadata_context = render_metadata_context(raw_metadata)
@@ -121,6 +131,7 @@ class SkillValidator:
             description=raw["description"],
             version=raw.get("version"),
             priority=raw.get("priority"),
+            scopes=raw.get("scopes", []),
             script_entrypoints=[
                 ScriptEntrypoint(entry["name"], entry["path"], entry.get("description"))
                 for entry in raw.get("script_entrypoints", [])

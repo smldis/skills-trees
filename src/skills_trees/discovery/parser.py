@@ -67,6 +67,7 @@ class SkillParser:
                     )
 
         if node.skill_yaml_path is None:
+            node._scopes_known = markdown is not None and (node.metadata_source is None or frontmatter is not None)
             return frontmatter
         if node.metadata_source == "frontmatter":
             node.validation_messages.append(ValidationMessage(
@@ -75,9 +76,11 @@ class SkillParser:
             ))
         node.metadata_source = "skill_yaml"
         text = self._read_file(node.skill_yaml_path, "skill_yaml", node.validation_messages)
-        if text is None:
-            return None
-        return self._load_yaml(text, node.skill_yaml_path, "invalid_yaml", node.validation_messages)
+        metadata = None
+        if text is not None:
+            metadata = self._load_yaml(text, node.skill_yaml_path, "invalid_yaml", node.validation_messages)
+        node._scopes_known = metadata is not None
+        return metadata
 
     def _read_file(self, path: Path, kind: str, messages: list[ValidationMessage]) -> str | None:
         try:

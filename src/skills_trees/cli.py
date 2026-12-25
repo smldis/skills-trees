@@ -10,6 +10,13 @@ from .models.common import RuntimeConfig
 from .utils.serialization import serialize_result
 
 
+def _parse_scopes(value: str) -> list[str]:
+    scopes = [scope.strip() for scope in value.split(",")]
+    if not all(scopes):
+        raise argparse.ArgumentTypeError("scope names cannot be empty")
+    return scopes
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="skills-trees",
@@ -39,6 +46,19 @@ def build_parser() -> argparse.ArgumentParser:
             action="store_true",
             help="Emit machine-readable JSON output.",
         )
+        if name == "context":
+            sub.add_argument(
+                "--scope",
+                dest="scopes",
+                metavar="SCOPE[,SCOPE...]",
+                action="extend",
+                type=_parse_scopes,
+                default=[],
+                help="Include skills for these scopes. Accepts commas and repeated flags.",
+            )
+            sub.add_argument(
+                "--instructions", action="store_true", help="Include the selected skills' Markdown instructions."
+            )
     return parser
 
 
@@ -70,7 +90,7 @@ def main(argv: list[str] | None = None) -> int:
         result = validate_skills(discovery, config)
         print(serialize_result(result, config.default_output_format))
         return 1 if result.invalid_nodes else 0
-    result = generate_agent_context(discovery, config)
+    result = generate_agent_context(discovery, config, scopes=args.scopes, instructions=args.instructions)
     print(serialize_result(result, config.default_output_format))
     return 0
 

@@ -38,7 +38,7 @@ Use `--json` on any command for machine-readable output.
 
 The workspace must exist. The default `.skills/` directory can be absent, in which case discovery returns an empty tree. Use `--skills-root` to select an existing catalog directory. Skill slugs and the paths in plain-text context are relative to that directory. Discovery skips symlinked subdirectories and checks that declared scripts are files inside the skill's `scripts/` directory.
 
-`validate` exits with status `1` for invalid skills. `context` includes valid skills and reports diagnostics for invalid ones. Invalid workspace or catalog paths produce a CLI error with status `2`. File logging is best-effort. If opening or writing the log fails, the operation still returns its in-memory events.
+`validate` exits with status `1` for invalid skills. `context` includes visible valid skills and reports diagnostics for visible invalid ones. Invalid workspace or catalog paths produce a CLI error with status `2`. File logging is best-effort. If opening or writing the log fails, the operation still returns its in-memory events.
 
 ## Metadata and context
 
@@ -46,6 +46,32 @@ Each skill needs a UTF-8 `SKILL.md`. Add an optional `skill.yaml` or YAML frontm
 
 The frontmatter form supports the same metadata fields as `skill.yaml`. Use the Agent Skills reference validator if you need to verify upstream format conformance. [Agent Skills specification](https://agentskills.io/specification)
 
+## Scopes
+
+Use `scopes` in `skill.yaml` or frontmatter to make a skill available to selected contexts. `tags` are descriptive metadata.
+
+```yaml
+name: maina
+description: Guide to Maina's project data.
+tags: [project, reference]
+scopes: [maina, maintenance]
+```
+
+The default context includes shared skills. A skill is shared when it and all its parents have empty or omitted scope lists. Each nonempty list in the parent chain needs at least one match among the selected scopes. For example, an unscoped child of `maina` is available under `maina` or `maintenance`. A child that also requires `reporting` is available when you choose `reporting` and either of those parent scopes.
+
+```bash
+skills-trees context --workspace . --scope maina,reporting
+skills-trees context --workspace . --scope maina --scope reporting --instructions
+```
+
+Both forms select the same scopes. `--instructions` includes the Markdown body of each selected skill. A project skill can point to reusable data under its `references/` directory, which the agent can read as needed. Scope names match exactly and must be nonempty strings without leading or trailing whitespace or commas.
+
+Context lists parents before children and includes each skill once. An invalid required parent blocks its descendants. When a skill's scope cannot be determined, context omits that branch and its diagnostics. `discover` and `validate` inspect the whole catalog.
+
 ## Python API
 
 `discover_skills(config)` reads and validates the catalog. `validate_skills(discovery, config)` reports the captured diagnostics, and `generate_agent_context(discovery, config)` uses the captured content. Run discovery again to pick up file changes.
+
+```python
+context = generate_agent_context(discovery, config, scopes=["maina", "reporting"], instructions=True)
+```

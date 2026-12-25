@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from collections.abc import Iterable
+
 from .discovery import SkillParser, SkillScanner, SkillValidator
 from .errors import SkillsTreesError
 from .logging import EventRecorder, LogEvent
@@ -52,21 +54,43 @@ def validate_skills(discovery: DiscoveryResult, config: RuntimeConfig) -> Valida
     return result
 
 
-def generate_agent_context(discovery: DiscoveryResult, config: RuntimeConfig) -> AgentContextResult:
-    """Build context from the content and diagnostics captured during discovery."""
+def generate_agent_context(
+    discovery: DiscoveryResult,
+    config: RuntimeConfig,
+    *,
+    scopes: Iterable[str] = (),
+    instructions: bool = False,
+) -> AgentContextResult:
+    """Build context for shared skills and branches visible under the selected scopes."""
     recorder = _recorder(config)
+    selected_scopes = {scopes} if isinstance(scopes, str) else set(scopes)
     blocks = []
     sources: list[AgentContextSource] = []
     messages: list[ValidationMessage] = []
     validation_lines = []
+    # Scope-eligible slugs map to the first invalid skill in their branch, if any.
+    eligible: dict[str | None, str | None] = {None: None}
     for node in discovery.tree.iter_preorder():
-        if node.is_valid:
-            block = build_agent_context_block(node)
-            blocks.append(block)
-            source_type = node.metadata_source or "skill_md"
-            source_path = node.skill_yaml_path or node.skill_md_path
+        if node.parent_slug not in eligible or not node._scopes_known:
+            continue
+        if node.metadata.scopes and selected_scopes.isdisjoint(node.metadata.scopes):
+            continue
+        invalid_ancestor = eligible[node.parent_slug]
+        eligible[node.slug] = invalid_ancestor or (None if node.is_valid else node.slug)
+
+        node_messages = list(node.validation_messages)
+        if node.is_valid and invalid_ancestor is not None:
+            node_messages.append(ValidationMessage(
+                "error", "invalid_ancestor", f"Requires skill `{invalid_ancestor}`, which failed validation.", node.path
+            ))
+        elif node.is_valid:
+            blocks.append(build_agent_context_block(node, instructions=instructions))
+            source_type = "skill_md" if instructions else node.metadata_source or "skill_md"
+            source_path = node.skill_md_path
+            if source_type == "skill_yaml" and node.skill_yaml_path is not None:
+                source_path = node.skill_yaml_path
             sources.append(AgentContextSource(slug=node.slug, source_type=source_type, source_path=source_path))
-        for message in node.validation_messages:
+        for message in node_messages:
             messages.append(message)
             path_str = str(message.path) if message.path is not None else node.slug
             validation_lines.append(f"- {message.level}: `{path_str}` -> {message.message}")

@@ -26,11 +26,15 @@ YAML_CONTEXT_FIELDS = [
 
 def _to_plain(value: Any) -> Any:
     if is_dataclass(value):
-        return {
-            field.name: _to_plain(getattr(value, field.name))
-            for field in fields(value)
-            if not field.name.startswith("_")
-        }
+        result = {}
+        for field in fields(value):
+            if field.name.startswith("_"):
+                continue
+            item = getattr(value, field.name)
+            if field.metadata.get("omit_empty") and not item:
+                continue
+            result[field.name] = _to_plain(item)
+        return result
     if isinstance(value, Path):
         return str(value)
     if isinstance(value, dict):
@@ -78,9 +82,12 @@ def format_agent_context_text(blocks: list[dict[str, str]], validation_lines: li
     return "\n".join(lines).rstrip() + "\n"
 
 
-def build_agent_context_block(node: SkillNode) -> dict[str, str]:
+def build_agent_context_block(node: SkillNode, *, instructions: bool = False) -> dict[str, str]:
+    content = node.skill_md_body
+    if not instructions and node._metadata_context is not None:
+        content = node._metadata_context
     return {
         "name": node.slug,
         "path": node.slug,
-        "context": node._metadata_context if node._metadata_context is not None else node.skill_md_body,
+        "context": content,
     }
