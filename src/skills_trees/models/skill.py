@@ -27,6 +27,7 @@ class SkillMetadata:
     script_entrypoints: list[ScriptEntrypoint] = field(default_factory=list)
     references: list[str] = field(default_factory=list)
     exclusive_with: list[str] = field(default_factory=list)
+    scopes: list[str] = field(default_factory=list, metadata={"omit_empty": True})
 
 
 @dataclass(slots=True)
@@ -47,6 +48,8 @@ class SkillNode:
     children: list[str] = field(default_factory=list)
     is_valid: bool = True
     validation_messages: list[ValidationMessage] = field(default_factory=list)
+    _metadata_context: str | None = field(default=None, init=False, repr=False, compare=False)
+    _scopes_known: bool = field(default=True, init=False, repr=False, compare=False)
 
 
 @dataclass(slots=True)

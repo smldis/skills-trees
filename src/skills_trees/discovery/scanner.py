@@ -1,22 +1,29 @@
 from __future__ import annotations
 
 from pathlib import Path
+from stat import S_ISDIR
+
+from ..errors import SkillsTreesError
 
 
 class SkillScanner:
     def scan(self, skills_root: Path) -> list[Path]:
-        if not skills_root.exists():
-            return []
         found: list[Path] = []
-        self._scan_dir(skills_root, found)
+        pending = [skills_root]
+        try:
+            try:
+                skills_root.lstat()
+            except FileNotFoundError:
+                return found
+            while pending:
+                current = pending.pop()
+                for child in current.iterdir():
+                    if child.name == "SKILL.md":
+                        if current != skills_root:
+                            found.append(current)
+                    elif child.name not in {"references", "examples", "scripts"} and not child.name.startswith("."):
+                        if S_ISDIR(child.lstat().st_mode):
+                            pending.append(child)
+        except OSError as exc:
+            raise SkillsTreesError(f"Could not scan skills root `{skills_root}`: {exc}") from exc
         return sorted(found)
-
-    def _scan_dir(self, current: Path, found: list[Path]) -> None:
-        for child in sorted(current.iterdir(), key=lambda p: p.name):
-            if child.name.startswith(".") or not child.is_dir():
-                continue
-            if child.name in {"references", "examples", "scripts"}:
-                continue
-            if (child / "SKILL.md").exists():
-                found.append(child)
-            self._scan_dir(child, found)

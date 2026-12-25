@@ -40,13 +40,13 @@ This project intentionally does not own routing, prompt assembly, or script exec
 
 - A directory is a skill node only if it contains `SKILL.md`.
 - `skill.yaml` is optional.
-- If `skill.yaml` is present, agent context uses YAML-derived content.
-- If `skill.yaml` is absent, agent context uses the full `SKILL.md`.
+- Default context uses `skill.yaml`, frontmatter metadata, or the Markdown body, in that order. `--instructions` uses Markdown bodies.
 - Missing `skill.yaml` is valid behavior and must not produce a warning.
 - Unknown metadata fields in `skill.yaml` are ignored without warnings.
 - Paths containing spaces are invalid.
 - Skill ordering is deterministic preorder traversal with alphabetical sibling ordering.
-- Generated context includes validation errors and warnings for real package problems.
+- `tags` are descriptive. Nonempty `scopes` lists gate context generation, and each scoped skill in a parent chain needs a match.
+- Context includes diagnostics for visible branches. Discovery and validation cover the entire catalog.
 
 ## Local Commands
 
