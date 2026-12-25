@@ -14,7 +14,7 @@ This project intentionally does not own routing, prompt assembly, or script exec
 
 ## Tech Stack
 
-- Python `>=3.11`
+- Python `>=3.10`
 - `PyYAML`
 - `pytest`
 - packaging via `setuptools`
@@ -25,8 +25,10 @@ This project intentionally does not own routing, prompt assembly, or script exec
   Public API surface.
 - `src/skills_trees/cli.py`
   CLI entrypoint for `discover`, `validate`, and `context`.
-- `src/skills_trees/discovery/`
-  Scanner, parser, and validator.
+- `src/skills_trees/catalog.py`
+  Walks the workspace, reads skill sources, and builds the validated tree.
+- `src/skills_trees/context.py`
+  Applies scope and parent rules and renders agent context from the tree.
 - `src/skills_trees/models/`
   Dataclasses for config, discovery, skills, and validation.
 - `src/skills_trees/logging/`

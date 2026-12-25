@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any
 
 from .validation import ValidationMessage
 
@@ -48,8 +49,8 @@ class SkillNode:
     children: list[str] = field(default_factory=list)
     is_valid: bool = True
     validation_messages: list[ValidationMessage] = field(default_factory=list)
-    _metadata_context: str | None = field(default=None, init=False, repr=False, compare=False)
-    _scopes_known: bool = field(default=True, init=False, repr=False, compare=False)
+    # None means visibility is unknown. An empty mapping uses the Markdown body.
+    _context_fields: dict[str, Any] | None = field(default_factory=dict, kw_only=True, repr=False, compare=False)
 
 
 @dataclass(slots=True)
@@ -61,12 +62,12 @@ class SkillTree:
         return self.nodes_by_slug[slug]
 
     def get_descendants(self, slug: str) -> list[SkillNode]:
-        node = self.get_node(slug)
+        pending = list(reversed(self.get_node(slug).children))
         results: list[SkillNode] = []
-        for child_slug in node.children:
-            child = self.get_node(child_slug)
+        while pending:
+            child = self.get_node(pending.pop())
             results.append(child)
-            results.extend(self.get_descendants(child_slug))
+            pending.extend(reversed(child.children))
         return results
 
     def get_path(self, slug: str) -> list[SkillNode]:
@@ -80,14 +81,10 @@ class SkillTree:
         return list(reversed(parts))
 
     def iter_preorder(self) -> list[SkillNode]:
+        pending = sorted(self.root_nodes, reverse=True)
         ordered: list[SkillNode] = []
-
-        def visit(slug: str) -> None:
-            node = self.get_node(slug)
+        while pending:
+            node = self.get_node(pending.pop())
             ordered.append(node)
-            for child_slug in sorted(node.children):
-                visit(child_slug)
-
-        for slug in sorted(self.root_nodes):
-            visit(slug)
+            pending.extend(sorted(node.children, reverse=True))
         return ordered
